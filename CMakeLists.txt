@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.21)
+cmake_minimum_required(VERSION 3.31)
 
 project(ANSI_SGR2HTML VERSION 1.0.0 DESCRIPTION "Basic ANSI Select Graphic Rendition Control Sequence to HTML library.")
 
@@ -51,4 +51,16 @@ if(ANSI_SGR2HTML_BUILD_TESTS)
     include(CTest)
     include(Catch)
     catch_discover_tests(tests)
+endif()
+
+# Mirror the compile database to <PROJECT_SOURCE_DIR>/build/compile_commands.json for clangd.
+if(CMAKE_EXPORT_COMPILE_COMMANDS
+        AND NOT CMAKE_BINARY_DIR STREQUAL "${PROJECT_SOURCE_DIR}/build")
+    add_custom_target(lsp_db ALL
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CMAKE_BINARY_DIR}/compile_commands.json"
+                "${PROJECT_SOURCE_DIR}/build/compile_commands.json"
+        DEPENDS "${CMAKE_BINARY_DIR}/compile_commands.json"
+        COMMENT "Mirroring compile_commands.json to ${PROJECT_SOURCE_DIR}/build for clangd"
+    )
 endif()
