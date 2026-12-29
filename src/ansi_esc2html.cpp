@@ -186,13 +186,13 @@ ANSI_SGR2HTML::impl::SGRParts ANSI_SGR2HTML::impl::splitSGR(std::string_view dat
         if(isdigit(cc)) {
             v = static_cast<unsigned char>(v * 10 + (cc-'0'));  //Part of SGR are 0..255 so unsigned char overflow happen only for incorrect data.
             has_digit = true;
-        } else if(has_digit) {
+        } else if(has_digit || cc == ';') {
             sgr_parts.push_back(v);
             v = 0;
             has_digit = false;
         }
     }
-    if(has_digit) {
+    if(has_digit || data.empty() || data.back() == ';') {
         sgr_parts.push_back(v);
     }
     return sgr_parts;

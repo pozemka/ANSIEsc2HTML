@@ -76,6 +76,18 @@ TEST_CASE( "colors", "[colors]" ) {
     }
 }
 
+TEST_CASE("omitted SGR parameters are zero", "[format]") {
+    auto [abbreviated, expanded] = GENERATE(table<std::string, std::string>({
+        {"", "0"}, {";3", "0;3"}, {"1;;3", "1;0;3"}, {"1;", "1;0"}
+    }));
+    const std::string prefix = "\x1b[4munderlined\x1b[";
+    const auto short_form = prefix + abbreviated + "mnext";
+    const auto long_form = prefix + expanded + "mnext";
+    ANSI_SGR2HTML short_parser, long_parser;
+    CHECK(short_parser.simpleParse(short_form) == long_parser.simpleParse(long_form));
+    CHECK(short_parser.strictParse(short_form) == long_parser.strictParse(long_form));
+}
+
 TEST_CASE( "formatting", "[format]" ) {
     ANSI_SGR2HTML a2h;
     auto [section, test_case] = GENERATE( table<std::string, AE2HTestCase>({
