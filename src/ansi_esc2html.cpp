@@ -25,13 +25,9 @@
 
 #include "ansi_esc2html.h"
 
-#include <algorithm>
 #include <array>
 #include <deque>
-#include <iostream>
-#include <sstream>
 #include <string>
-#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -182,18 +178,31 @@ ANSI_SGR2HTML::impl::SGRParts ANSI_SGR2HTML::impl::splitSGR(std::string_view dat
     // ~30% faster
     unsigned char v = 0;
     bool has_digit = false;
+    bool last_was_semicolon = false;
     for(const char& cc: data) {
         if(isdigit(cc)) {
             v = static_cast<unsigned char>(v * 10 + (cc-'0'));  //Part of SGR are 0..255 so unsigned char overflow happen only for incorrect data.
             has_digit = true;
-        } else if(has_digit) {
-            sgr_parts.push_back(v);
+            last_was_semicolon = false;
+        } else {
+            if(';' == cc) {
+                //Empty parameter ';' mean the default value, which is 0 for SGR (ECMA-48 5th ed. 5.4.2).
+                sgr_parts.push_back(has_digit ? v : 0);
+            } else if(has_digit) {
+                sgr_parts.push_back(v);
+            }
             v = 0;
             has_digit = false;
+            last_was_semicolon = (';' == cc);
         }
     }
     if(has_digit) {
         sgr_parts.push_back(v);
+    } else if(last_was_semicolon) {
+        sgr_parts.push_back(0);  //A ';' at the end implies default parameter after it
+    }
+    if(sgr_parts.empty()) {
+        sgr_parts.push_back(0);  //No parameters at all (for example `ESC[m`) defaults to 0
     }
     return sgr_parts;
 }

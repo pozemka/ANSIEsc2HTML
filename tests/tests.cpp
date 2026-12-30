@@ -41,19 +41,47 @@ TEST_CASE( "empty strings", "[empty]" ) {
     }
 }
 
+TEST_CASE( "short SGR", "[short_sgr]" ) {
+    ANSI_SGR2HTML a2h;
+    auto [section, test_case] = GENERATE( table<std::string, AE2HTestCase>({
+        {"ESC[m is a reset code (0)",
+            {"\x1b[1m bold \x1b[m plain",
+                R"(<b> bold </b> plain)"}},
+        {"empty parameter in the middle: 1;;3",
+            {"\x1b[1;;3m x",
+                R"(<b></b><i> x</i>)"}},
+        {"empty parameter in the middle: 31;1;;4",
+            {"\x1b[31;1;;4m x",
+                R"(<font color="#de382b"><b></b></font><u> x</u>)"}},
+        {"leading empty parameter: ;31",
+            {"\x1b[;31m x",
+                R"(<font color="#de382b"> x</font>)"}},
+        {"trailing empty parameter: 1;",
+            {"\x1b[1;m plain",
+                R"(<b></b> plain)"}}
+    }));
+    GIVEN( section )
+            THEN( "output should be " << test_case.expected ) {
+        CHECK(a2h.simpleParse(test_case.input) == body_start+test_case.expected+body_end);
+    }
+    SECTION( "strictParse: ESC[m closes open tags" ) {
+        CHECK(a2h.strictParse("\x1b[1m bold \x1b[m plain") == body_start+"<b> bold </b> plain"+body_end);
+    }
+}
+
 TEST_CASE( "colors", "[colors]" ) {
     ANSI_SGR2HTML a2h;
     auto [section, test_case] = GENERATE( table<std::string, AE2HTestCase>({
-        {"basic-color: 43 yellow backgorund",
+        {"basic-color: 43 yellow background",
             {"\x1b[43m yellow background \x1b[49m",
                 R"(<span style="background-color:#ffc706"> yellow background </span>)"}},
-        {"basic-color: 103 bright-yellow backgorund",
+        {"basic-color: 103 bright-yellow background",
             {"\x1b[103m bright-yellow background \x1b[49m",
                 R"(<span style="background-color:#ffff00"> bright-yellow background </span>)"}},
-        {"256-color 48 5 141 blue-pink backgorund",
+        {"256-color 48 5 141 blue-pink background",
             {"\x1b[48;5;141m background color \x1b[49m",
                 R"(<span style="background-color:#af87ff"> background color </span>)"}},
-        {"24-bit-color: 48 245 222 179 wheat backgorund",
+        {"24-bit-color: 48 245 222 179 wheat background",
             {"\x1b[48;2;245;222;179m wheat background \x1b[49m",
                 R"(<span style="background-color:#f5deb3"> wheat background </span>)"}},
 

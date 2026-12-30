@@ -94,8 +94,8 @@
         "outputOnFailure": true
       },
       "execution": {
-        "noTestsLabel": true,
-        "testsTimeLimit": 120
+        "noTestsAction": "error",
+        "stopOnFailure": true
       }
     },
     {
@@ -105,8 +105,8 @@
         "outputOnFailure": true
       },
       "execution": {
-        "noTestsLabel": true,
-        "testsTimeLimit": 120
+        "noTestsAction": "error",
+        "stopOnFailure": true
       }
     }
   ]
