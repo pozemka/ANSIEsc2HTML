@@ -69,6 +69,37 @@ TEST_CASE( "short SGR", "[short_sgr]" ) {
     }
 }
 
+TEST_CASE( "out of range SGR parameters", "[out_of_range]" ) {
+    ANSI_SGR2HTML a2h;
+    auto [section, test_case] = GENERATE( table<std::string, AE2HTestCase>({
+        // Values above 255 should be ignored. Was wrapped earlier
+        {"256 is ignored",
+            {"\x1b[256m x",
+                R"( x)"}},
+        {"a huge digit string is ignored",
+            {"\x1b[99999999999999999999999m x",
+                R"( x)"}},
+        {"255 is valid but unsupported parameter",
+            {"\x1b[255m x",
+                R"( x)"}},
+        {"out-of-range in the middle of a sequence: 1;256;4",
+            {"\x1b[1;256;4m x",
+                R"(<b><u> x</u></b>)"}},
+        // An out-of-range index in 38;5;n leaves the sequence malformed; 
+        // Existing 38/48 behaviour is to abandon the whole sequence.
+        {"38;5;300 abandons the sequence",
+            {"\x1b[38;5;300m x",
+                R"( x)"}},
+    }));
+    GIVEN( section )
+            THEN( "output should be " << test_case.expected ) {
+        CHECK(a2h.simpleParse(test_case.input) == body_start+test_case.expected+body_end);
+    }
+    SECTION( "strictParse ignores out-of-range too" ) {
+        CHECK(a2h.strictParse("\x1b[256m x") == body_start+" x"+body_end);
+    }
+}
+
 TEST_CASE( "colors", "[colors]" ) {
     ANSI_SGR2HTML a2h;
     auto [section, test_case] = GENERATE( table<std::string, AE2HTestCase>({

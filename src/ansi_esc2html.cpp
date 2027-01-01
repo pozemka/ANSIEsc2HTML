@@ -26,7 +26,6 @@
 #include "ansi_esc2html.h"
 
 #include <array>
-#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -35,7 +34,7 @@ using namespace std::string_view_literals;
 
 class ANSI_SGR2HTML::impl
 {
-    using SGRParts = std::deque<unsigned char>;
+    using SGRParts = std::vector<unsigned char>;
 public:
     std::string parse(std::string_view raw_data, bool strict);
     
@@ -162,48 +161,45 @@ std::string ANSI_SGR2HTML::impl::parse(std::string_view raw_data, bool strict)
 
 ANSI_SGR2HTML::impl::SGRParts ANSI_SGR2HTML::impl::splitSGR(std::string_view data)
 {
-    SGRParts sgr_parts;
-//    auto it = data.begin();
-//    while(it != data.end()) {
-//        it = std::find_if(it, data.end(), static_cast<int(*)(int)>(isdigit));
-//        auto ed = std::find_if_not(it, data.end(), static_cast<int(*)(int)>(isdigit));
-//        if(it!=data.end()) {
-//            unsigned char val = 0;
-//            auto result = std::from_chars(&(*it), &(*ed), val);   // val unmodified instead of overflow. Could check return value for results
-//            sgr_parts.push_back(val);
-//        }
-//        it = ed;
-//    }
+    SGRParts     sgr_parts;
+    sgr_parts.reserve(8); // Most SGR sequences are short. 8 is just pulled out of thin air
+    unsigned int value        = 0;
+    bool         has_digit    = false;
+    bool         out_of_range = false;
 
-    // ~30% faster
-    unsigned char v = 0;
-    bool has_digit = false;
-    bool last_was_semicolon = false;
-    for(const char& cc: data) {
-        if(isdigit(cc)) {
-            v = static_cast<unsigned char>(v * 10 + (cc-'0'));  //Part of SGR are 0..255 so unsigned char overflow happen only for incorrect data.
-            has_digit = true;
-            last_was_semicolon = false;
-        } else {
-            if(';' == cc) {
-                //Empty parameter ';' mean the default value, which is 0 for SGR (ECMA-48 5th ed. 5.4.2).
-                sgr_parts.push_back(has_digit ? v : 0);
-            } else if(has_digit) {
-                sgr_parts.push_back(v);
+    auto finish_param = [&](bool is_separator) {
+        if (has_digit) {
+            if (!out_of_range) {
+                sgr_parts.push_back(static_cast<unsigned char>(value));
             }
-            v = 0;
-            has_digit = false;
-            last_was_semicolon = (';' == cc);
+        } else if (is_separator) {
+            sgr_parts.push_back(0);
+        }
+        value        = 0;
+        has_digit    = false;
+        out_of_range = false;
+    };
+
+    for (unsigned char c : data) {
+        if (c >= '0' && c <= '9') {
+            if (!out_of_range) {
+                value        = value * 10 + (c - '0');
+                out_of_range = (value > 255);
+            }
+            has_digit = true;
+        } else if (c == ';') {
+            finish_param(true);
+        } else {
+            // Any other symbol closes parameter. But not as default
+            finish_param(false);
         }
     }
-    if(has_digit) {
-        sgr_parts.push_back(v);
-    } else if(last_was_semicolon) {
-        sgr_parts.push_back(0);  //A ';' at the end implies default parameter after it
+
+    // Tail: accumulated digits, or empty, or ';'
+    if (has_digit || data.empty() || data.back() == ';') {
+        finish_param(true);
     }
-    if(sgr_parts.empty()) {
-        sgr_parts.push_back(0);  //No parameters at all (for example `ESC[m`) defaults to 0
-    }
+
     return sgr_parts;
 }
 
@@ -211,8 +207,10 @@ ANSI_SGR2HTML::impl::SGRParts ANSI_SGR2HTML::impl::splitSGR(std::string_view dat
 //TODO: 
 void ANSI_SGR2HTML::impl::processSGR(SGRParts&& sgr_parts/*is rvalue ref any good here?*/, std::string& out/*non const!*/, bool strict)
 {
-    while (!sgr_parts.empty()) {
-        unsigned char sgr_code = sgr_parts[0];
+    std::size_t first = 0; // Cursor of not yet processed parameters
+    auto hasParams = [&](std::size_t count) { return sgr_parts.size() - first >= count; };
+    while (first < sgr_parts.size()) {
+        unsigned char sgr_code = sgr_parts[first];
 
         switch (sgr_code) {
         case 0:                                                 // Reset / Normal	all attributes off
@@ -265,43 +263,43 @@ void ANSI_SGR2HTML::impl::processSGR(SGRParts&& sgr_parts/*is rvalue ref any goo
             resetAttribute(Tag::BG_COLOR, counter_bg_color_, out, strict);
             break;
         case 38:                                                // Set foreground color
-            if ((sgr_parts.size() >= 3) && (5 == sgr_parts[1])) {
+            if (hasParams(3) && (5 == sgr_parts[first + 1])) {
                 // 8-bit foreground color // 38:5:⟨n⟩
                 // OPTIMIZATION: foreground and background cases are very similar. Extract them as function?
     //            static const std::string_view font_color_tag{R"(<font color=")"};
     //            out.append(font_color_tag); // OPTIMIZATION: const char* can be replaced with string_view
                 out.append(R"(<font color=")");
-                out.append(decodeColor256(sgr_parts[2]));
+                out.append(decodeColor256(sgr_parts[first + 2]));
                 out.append(R"(">)");
                 if (strict) {
                     std::string ts;
                     ts.reserve(22);
                     ts.append(R"(<font color=")");
-                    ts.append(decodeColor256(sgr_parts[2]));
+                    ts.append(decodeColor256(sgr_parts[first + 2]));
                     ts.append(R"(">)");
                     string_stack_all_.push_back(ts);
                 }
-                sgr_parts.erase(sgr_parts.begin(), sgr_parts.begin() + 3);
+                first += 3;    // consume ⟨code⟩;5;⟨n⟩
                 stack_all_.push_back(Tag::FG_COLOR);
                 counter_fg_color_++;
-            } else if ((sgr_parts.size() >= 5) && (2 == sgr_parts[1])) {
+            } else if (hasParams(5) && (2 == sgr_parts[first + 1])) {
                 // 24-bit foreground color //38;2;⟨r⟩;⟨g⟩;⟨b⟩
                 out.append(R"(<font color="#)");
-                appendHexNumber(sgr_parts[2], out);
-                appendHexNumber(sgr_parts[3], out);
-                appendHexNumber(sgr_parts[4], out);
+                appendHexNumber(sgr_parts[first + 2], out);
+                appendHexNumber(sgr_parts[first + 3], out);
+                appendHexNumber(sgr_parts[first + 4], out);
                 out.append(R"(">)");
                 if (strict) {
                     std::string ts;
                     ts.reserve(22);
                     ts.append(R"(<font color="#)");
-                    appendHexNumber(sgr_parts[2], ts);
-                    appendHexNumber(sgr_parts[3], ts);
-                    appendHexNumber(sgr_parts[4], ts);
+                    appendHexNumber(sgr_parts[first + 2], ts);
+                    appendHexNumber(sgr_parts[first + 3], ts);
+                    appendHexNumber(sgr_parts[first + 4], ts);
                     ts.append(R"(">)");
                     string_stack_all_.push_back(ts);
                 }
-                sgr_parts.erase(sgr_parts.begin(), sgr_parts.begin() + 5);
+                first += 5;    // consume ⟨code⟩;2;⟨r⟩;⟨g⟩;⟨b⟩
                 stack_all_.push_back(Tag::FG_COLOR);
                 counter_fg_color_++;
             } else {
@@ -309,40 +307,40 @@ void ANSI_SGR2HTML::impl::processSGR(SGRParts&& sgr_parts/*is rvalue ref any goo
             }
             break;
         case 48:                                                // Set background color
-            if ((sgr_parts.size() >= 3) && (5 == sgr_parts[1]) ) {
+            if (hasParams(3) && (5 == sgr_parts[first + 1]) ) {
                 // 8-bit background color // 48:5:⟨n⟩
                 out.append(R"(<span style="background-color:)");
-                out.append(decodeColor256(sgr_parts[2]));
+                out.append(decodeColor256(sgr_parts[first + 2]));
                 out.append(R"(">)");
                 if (strict) {
                     std::string ts;
                     ts.reserve(39);
                     ts.append(R"(<span style="background-color:)");
-                    ts.append(decodeColor256(sgr_parts[2]));
+                    ts.append(decodeColor256(sgr_parts[first + 2]));
                     ts.append(R"(">)");
                     string_stack_all_.push_back(ts);
                 }
-                sgr_parts.erase(sgr_parts.begin(), sgr_parts.begin() + 3);
+                first += 3;    // consume ⟨code⟩;5;⟨n⟩
                 stack_all_.push_back(Tag::BG_COLOR);
                 counter_bg_color_++;
-            } else if ((sgr_parts.size() >= 5) && (2 == sgr_parts[1])) {
+            } else if (hasParams(5) && (2 == sgr_parts[first + 1])) {
                 // 24-bit background color //48;2;⟨r⟩;⟨g⟩;⟨b⟩
                 out.append(R"(<span style="background-color:#)");
-                appendHexNumber(sgr_parts[2], out);
-                appendHexNumber(sgr_parts[3], out);
-                appendHexNumber(sgr_parts[4], out);
+                appendHexNumber(sgr_parts[first + 2], out);
+                appendHexNumber(sgr_parts[first + 3], out);
+                appendHexNumber(sgr_parts[first + 4], out);
                 out.append(R"(">)");
                 if (strict) {
                     std::string ts;
                     ts.reserve(39);
                     ts.append(R"(<span style="background-color:#)");
-                    appendHexNumber(sgr_parts[2], ts);
-                    appendHexNumber(sgr_parts[3], ts);
-                    appendHexNumber(sgr_parts[4], ts);
+                    appendHexNumber(sgr_parts[first + 2], ts);
+                    appendHexNumber(sgr_parts[first + 3], ts);
+                    appendHexNumber(sgr_parts[first + 4], ts);
                     ts.append(R"(">)");
                     string_stack_all_.push_back(ts);
                 }
-                sgr_parts.erase(sgr_parts.begin(), sgr_parts.begin() + 5);
+                first += 5;    // consume ⟨code⟩;2;⟨r⟩;⟨g⟩;⟨b⟩
                 stack_all_.push_back(Tag::BG_COLOR);
                 counter_bg_color_++;
             } else {
@@ -391,11 +389,10 @@ void ANSI_SGR2HTML::impl::processSGR(SGRParts&& sgr_parts/*is rvalue ref any goo
             }
         }
 
-        // Pop processed parameters
-        if (sgr_code != 38 && sgr_code != 48) {  // All parameters except 38 and 48 contain single SGR part. 38 and 48 clean themselves (can pop 3 or 5)
-            sgr_parts.pop_front();
+        // Advance past processed parameters
+        if (sgr_code != 38 && sgr_code != 48) {  // All parameters except 38 and 48 contain single SGR part. 38 and 48 advance the cursor themselves (by 3 or 5)
+            ++first;
         }
-
     }
 }
 
@@ -793,7 +790,7 @@ void ANSI_SGR2HTML::impl::resetAttribute(Tag tag, unsigned int& attribute_counte
 {
     if(strict) {
         for(;attribute_counter>0; --attribute_counter) {
-            size_t t_i = stack_all_.size()-1;
+            std::size_t t_i = stack_all_.size()-1;
             while(stack_all_[t_i] != tag) {
                 out.append(close_tag_value[static_cast<int>(stack_all_[t_i])]);
                 --t_i;
